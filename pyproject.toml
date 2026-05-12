@@ -1,0 +1,20 @@
+[project]
+name = "figurinha-eye"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.136.1",
+    "httpx>=0.28.1",
+    "numpy>=2.4.4",
+    "opencv-python-headless>=4.13.0.92",
+    "pillow>=12.2.0",
+    "pytest>=9.0.3",
+    "python-multipart>=0.0.28",
+    "rapidocr-onnxruntime>=1.4.4",
+    "uvicorn>=0.46.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
