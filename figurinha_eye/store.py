@@ -49,6 +49,121 @@ class StickerHistoryStore:
                 ).fetchone()
         return _row_to_dict(row)
 
+    def list_collection(self) -> dict[str, Any]:
+        from .codes import KNOWN_PREFIXES, normalize_sticker_number, sticker_numbers_for_prefix
+
+        owned = {item["code"]: item for item in self.list_history()}
+        groups = []
+        for prefix in sorted(KNOWN_PREFIXES):
+            numbers = sticker_numbers_for_prefix(prefix)
+            stickers = []
+            for number in numbers:
+                code = f"{prefix} {number}"
+                item = owned.get(code)
+                seen_count = item["seenCount"] if item else 0
+                stickers.append(
+                    {
+                        "code": code,
+                        "country": prefix,
+                        "number": 0 if number == "00" else int(number),
+                        "displayNumber": number,
+                        "owned": item is not None,
+                        "repeatCount": max(0, seen_count - 1),
+                    }
+                )
+            owned_count = sum(1 for sticker in stickers if sticker["owned"])
+            repeat_count = sum(sticker["repeatCount"] for sticker in stickers)
+            groups.append(
+                {
+                    "country": prefix,
+                    "ownedCount": owned_count,
+                    "repeatCount": repeat_count,
+                    "totalCount": len(numbers),
+                    "stickers": stickers,
+                }
+            )
+
+        return {
+            "ownedCount": sum(group["ownedCount"] for group in groups),
+            "repeatCount": sum(group["repeatCount"] for group in groups),
+            "totalCount": sum(group["totalCount"] for group in groups),
+            "groups": groups,
+        }
+
+    def seed_from_tracking_app(
+        self,
+        *,
+        missing: dict[str, dict[str, int]],
+        repeated: dict[str, dict[str, int]],
+        replace: bool = True,
+    ) -> dict[str, Any]:
+        from .codes import KNOWN_PREFIXES, sticker_numbers_for_prefix
+
+        rows: list[tuple[str, str, int, int, str]] = []
+        skipped: list[str] = []
+        for prefix in sorted(KNOWN_PREFIXES):
+            missing_numbers = set(missing.get(prefix, {}))
+            repeated_numbers = repeated.get(prefix, {})
+            for number in sticker_numbers_for_prefix(prefix):
+                if number in missing_numbers:
+                    continue
+
+                repeat_count = repeated_numbers.get(number, 0)
+                seen_count = 1 + repeat_count
+                numeric_number = 0 if number == "00" else int(number)
+                rows.append((f"{prefix} {number}", prefix, numeric_number, seen_count, "seed"))
+
+            for source, values in (("missing", missing.get(prefix, {})), ("repeated", repeated_numbers)):
+                for raw_number in values:
+                    if not _is_valid_number(prefix, raw_number):
+                        skipped.append(f"{source}:{prefix} {raw_number}")
+
+        if replace:
+            with self._lock:
+                with self._connect() as conn:
+                    conn.execute("delete from sticker_history")
+                    conn.executemany(
+                        """
+                        insert into sticker_history (
+                            code, country, number, first_seen_at, last_seen_at,
+                            seen_count, best_confidence, source_text
+                        )
+                        values (?, ?, ?, datetime('now'), datetime('now'), ?, 1.0, ?)
+                        """,
+                        rows,
+                    )
+
+        return {
+            "ownedCount": len(rows),
+            "repeatCount": sum(row[3] - 1 for row in rows),
+            "skipped": skipped,
+        }
+
+    def adjust_repeats(self, code: str, delta: int) -> dict[str, Any] | None:
+        with self._lock:
+            with self._connect() as conn:
+                row = conn.execute(
+                    "select * from sticker_history where code = ?",
+                    (code,),
+                ).fetchone()
+                if row is None:
+                    return None
+
+                seen_count = max(1, int(row["seen_count"]) + delta)
+                conn.execute(
+                    """
+                    update sticker_history
+                    set seen_count = ?, last_seen_at = datetime('now')
+                    where code = ?
+                    """,
+                    (seen_count, code),
+                )
+                updated = conn.execute(
+                    "select * from sticker_history where code = ?",
+                    (code,),
+                ).fetchone()
+        return _row_to_dict(updated)
+
     def list_history(self) -> list[dict[str, Any]]:
         with self._lock:
             with self._connect() as conn:
@@ -105,3 +220,9 @@ def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
         "bestConfidence": row["best_confidence"],
         "sourceText": row["source_text"],
     }
+
+
+def _is_valid_number(prefix: str, raw_number: str) -> bool:
+    from .codes import normalize_sticker_number
+
+    return normalize_sticker_number(prefix, raw_number) is not None

@@ -11,8 +11,7 @@
       <section class="camera-panel">
         <div class="topbar">
           <div>
-            <h1>Figurinha Eye</h1>
-            <p>World Cup sticker back reader</p>
+            <h1>Collection scanner</h1>
           </div>
           <strong id="status">Idle</strong>
         </div>
@@ -42,24 +41,73 @@
         </div>
       </section>
 
-      <aside class="result-panel">
-        <span class="eyebrow">Detected code</span>
-        <output id="code">--</output>
-        <dl>
-          <div><dt>Country</dt><dd id="country">--</dd></div>
-          <div><dt>Number</dt><dd id="number">--</dd></div>
-          <div><dt>Confidence</dt><dd id="confidence">--</dd></div>
-        </dl>
-        <section class="history">
-          <div class="history-head">
-            <span class="eyebrow">History</span>
-            <button id="clearHistory" type="button">Clear</button>
+      <section class="collection-panel">
+        <header class="collection-head">
+          <div>
+            <span class="eyebrow">Collection</span>
+            <output id="code">--</output>
+            <strong id="scanFlag" class="scan-flag" hidden></strong>
           </div>
-          <ol id="history"></ol>
-        </section>
-        <pre id="raw">{}</pre>
-      </aside>
+          <div class="actions">
+            <button id="importCollection" type="button">Import</button>
+            <button id="clearHistory" type="button">Reset</button>
+          </div>
+        </header>
+
+        <dl class="stats">
+          <div><dt>Owned</dt><dd id="ownedCount">0</dd></div>
+          <div><dt>Repeated</dt><dd id="repeatCount">0</dd></div>
+          <div><dt>Total</dt><dd id="totalCount">0</dd></div>
+        </dl>
+
+        <nav id="historyBadges" class="badge-row" aria-label="Recent stickers"></nav>
+        <nav id="groupTabs" aria-label="Sticker groups"></nav>
+        <ol id="collection" class="sticker-grid"></ol>
+      </section>
     </main>
+
+    <dialog id="importModal">
+      <form id="importForm" method="dialog">
+        <header class="modal-head">
+          <div>
+            <h2>Import collection</h2>
+            <p>Paste your Figurinhas App exports.</p>
+          </div>
+          <button id="closeImport" type="button" aria-label="Close">×</button>
+        </header>
+
+        <label>
+          Missing
+          <textarea id="missingInput" name="missing" spellcheck="false"></textarea>
+        </label>
+        <label>
+          Repeated
+          <textarea id="repeatedInput" name="repeated" spellcheck="false"></textarea>
+        </label>
+
+        <footer class="modal-actions">
+          <strong id="importStatus"></strong>
+          <button type="submit">Import</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <dialog id="resetModal">
+      <form id="resetForm" method="dialog">
+        <header class="modal-head">
+          <div>
+            <h2>Reset collection</h2>
+            <p>This clears owned and repeated stickers. Saved import text stays available.</p>
+          </div>
+          <button id="closeReset" type="button" aria-label="Close">×</button>
+        </header>
+
+        <footer class="modal-actions">
+          <button id="cancelReset" type="button">Cancel</button>
+          <button class="danger" type="submit">Confirm reset</button>
+        </footer>
+      </form>
+    </dialog>
     <script src="/static/app.js" type="module"></script>
   </body>
 </html>

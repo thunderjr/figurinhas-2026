@@ -7,16 +7,39 @@ const fileWrap = document.querySelector("#fileWrap");
 const file = document.querySelector("#file");
 const preview = document.querySelector("#preview");
 const status = document.querySelector("#status");
-const historyList = document.querySelector("#history");
 const clearHistory = document.querySelector("#clearHistory");
+const importCollection = document.querySelector("#importCollection");
+const importModal = document.querySelector("#importModal");
+const importForm = document.querySelector("#importForm");
+const closeImport = document.querySelector("#closeImport");
+const missingInput = document.querySelector("#missingInput");
+const repeatedInput = document.querySelector("#repeatedInput");
+const importStatus = document.querySelector("#importStatus");
+const resetModal = document.querySelector("#resetModal");
+const resetForm = document.querySelector("#resetForm");
+const closeReset = document.querySelector("#closeReset");
+const cancelReset = document.querySelector("#cancelReset");
+const ownedCount = document.querySelector("#ownedCount");
+const repeatCount = document.querySelector("#repeatCount");
+const totalCount = document.querySelector("#totalCount");
+const groupTabs = document.querySelector("#groupTabs");
+const historyBadges = document.querySelector("#historyBadges");
+const collection = document.querySelector("#collection");
+const codeOutput = document.querySelector("#code");
+const scanFlag = document.querySelector("#scanFlag");
 
 const SCAN_INTERVAL_MS = 1000;
+const MISSING_STORAGE_KEY = "figurinha-eye.import.missing";
+const REPEATED_STORAGE_KEY = "figurinha-eye.import.repeated";
 
 let stream;
 let selectedFile;
 let scanTimer;
 let scanInFlight = false;
 let lastCode;
+let currentCode;
+let collectionState;
+let activeGroup = "CAN";
 
 async function listCameras() {
   const devices = await navigator.mediaDevices.enumerateDevices();
@@ -79,7 +102,12 @@ async function scanCurrentSource() {
     const response = await fetch("/api/detect", { method: "POST", body });
     const result = await response.json();
     renderResult(result);
-    if (result.historyItem) await loadHistory();
+    if (result.best) activeGroup = result.best.country;
+    if (result.best) {
+      await loadCollection();
+      await loadHistoryBadges();
+      updateScanHighlight(result.best.code);
+    }
   } catch {
     status.textContent = "Scan failed";
   } finally {
@@ -96,34 +124,161 @@ async function frameBlob() {
 }
 
 function renderResult(result) {
-  document.querySelector("#raw").textContent = JSON.stringify(result, null, 2);
   if (!result.best) {
     status.textContent = lastCode ? "Tracking" : "No code found";
+    currentCode = undefined;
+    updateScanHighlight();
     return;
   }
 
   lastCode = result.best.code;
-  status.textContent = "Code found";
-  document.querySelector("#code").textContent = result.best.code;
-  document.querySelector("#country").textContent = result.best.country;
-  document.querySelector("#number").textContent = result.best.number;
-  document.querySelector("#confidence").textContent = `${Math.round(result.best.confidence * 100)}%`;
+  currentCode = result.best.code;
+  codeOutput.textContent = result.best.code;
 }
 
-async function loadHistory() {
+async function loadCollection() {
+  const response = await fetch("/api/collection");
+  collectionState = await response.json();
+  if (!collectionState.groups.some((group) => group.country === activeGroup)) {
+    activeGroup = collectionState.groups[0]?.country;
+  }
+  renderCollection();
+}
+
+async function loadHistoryBadges() {
   const response = await fetch("/api/history");
   const { items } = await response.json();
-  historyList.replaceChildren(...items.map(renderHistoryItem));
+  historyBadges.replaceChildren(...items.slice(0, 80).map(renderHistoryBadge));
 }
 
-function renderHistoryItem(item) {
+function renderCollection() {
+  if (!collectionState) return;
+
+  ownedCount.textContent = collectionState.ownedCount;
+  repeatCount.textContent = collectionState.repeatCount;
+  totalCount.textContent = collectionState.totalCount;
+
+  groupTabs.replaceChildren(...collectionState.groups.map(renderGroupTab));
+  const group = collectionState.groups.find((item) => item.country === activeGroup);
+  collection.replaceChildren(...group.stickers.map(renderSticker));
+  updateScanHighlight(currentCode);
+}
+
+function renderGroupTab(group) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = `${group.country} ${group.ownedCount}/${group.totalCount}`;
+  button.setAttribute("aria-pressed", String(group.country === activeGroup));
+  button.addEventListener("click", () => {
+    activeGroup = group.country;
+    renderCollection();
+  });
+  return button;
+}
+
+function renderHistoryBadge(item) {
+  const button = document.createElement("button");
+  const repeatCount = Math.max(0, item.seenCount - 1);
+  button.type = "button";
+  button.className = "history-badge";
+  if (repeatCount > 0) button.classList.add("repeated");
+  if (item.code === currentCode) button.classList.add("current");
+  button.textContent = repeatCount > 0 ? `${item.code} +${repeatCount}` : item.code;
+  button.addEventListener("click", () => {
+    activeGroup = item.country;
+    currentCode = item.code;
+    codeOutput.textContent = item.code;
+    renderCollection();
+  });
+  return button;
+}
+
+function renderSticker(sticker) {
   const row = document.createElement("li");
   const code = document.createElement("strong");
-  const meta = document.createElement("span");
-  code.textContent = item.code;
-  meta.textContent = `${item.seenCount}x`;
-  row.append(code, meta);
+  const repeats = document.createElement("span");
+  const controls = document.createElement("div");
+  row.className = sticker.owned ? "sticker owned" : "sticker";
+  if (sticker.repeatCount > 0) row.classList.add("repeated");
+  if (sticker.code === currentCode) row.classList.add("current");
+  code.textContent = sticker.code;
+  repeats.textContent = sticker.repeatCount ? `+${sticker.repeatCount} repeated` : sticker.owned ? "owned" : "missing";
+  row.append(code, repeats);
+
+  if (sticker.owned) {
+    controls.className = "repeat-controls";
+    controls.append(
+      renderRepeatButton(sticker, -1, "−"),
+      renderRepeatButton(sticker, 1, "+"),
+    );
+    row.append(controls);
+  }
+
   return row;
+}
+
+function renderRepeatButton(sticker, delta, label) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = label;
+  button.setAttribute("aria-label", `${delta > 0 ? "Add" : "Remove"} repeat for ${sticker.code}`);
+  button.disabled = delta < 0 && sticker.repeatCount === 0;
+  button.addEventListener("click", async (event) => {
+    event.stopPropagation();
+    await adjustRepeats(sticker.code, delta);
+  });
+  return button;
+}
+
+async function adjustRepeats(code, delta) {
+  const response = await fetch(`/api/stickers/${encodeURIComponent(code)}/repeats`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ delta }),
+  });
+  if (!response.ok) return;
+
+  const result = await response.json();
+  collectionState = result.collection;
+  currentCode = code;
+  codeOutput.textContent = code;
+  renderCollection();
+  await loadHistoryBadges();
+}
+
+function findSticker(code) {
+  if (!collectionState || !code) return undefined;
+  for (const group of collectionState.groups) {
+    const sticker = group.stickers.find((item) => item.code === code);
+    if (sticker) return sticker;
+  }
+  return undefined;
+}
+
+function updateScanHighlight(code = currentCode) {
+  const sticker = findSticker(code);
+  const isRepeated = Boolean(sticker && sticker.repeatCount > 0);
+  const isOwned = Boolean(sticker && sticker.owned);
+  document.body.classList.toggle("scan-repeated", isRepeated);
+  document.body.classList.toggle("scan-owned", isOwned && !isRepeated);
+
+  if (!code) {
+    scanFlag.hidden = true;
+    status.textContent = lastCode ? "Tracking" : "No code found";
+    return;
+  }
+
+  scanFlag.hidden = false;
+  if (isRepeated) {
+    scanFlag.textContent = `Repeated +${sticker.repeatCount}`;
+    status.textContent = "Repeated";
+  } else if (isOwned) {
+    scanFlag.textContent = "Owned";
+    status.textContent = "Owned";
+  } else {
+    scanFlag.textContent = "New";
+    status.textContent = "Added";
+  }
 }
 
 source.addEventListener("change", async () => {
@@ -148,9 +303,74 @@ file.addEventListener("change", () => {
   scanCurrentSource();
 });
 
-clearHistory.addEventListener("click", async () => {
+async function resetCollection() {
   await fetch("/api/history", { method: "DELETE" });
-  await loadHistory();
+  lastCode = undefined;
+  currentCode = undefined;
+  codeOutput.textContent = "--";
+  await loadCollection();
+  await loadHistoryBadges();
+}
+
+clearHistory.addEventListener("click", () => {
+  resetModal.showModal();
+});
+
+closeReset.addEventListener("click", () => resetModal.close());
+cancelReset.addEventListener("click", () => resetModal.close());
+
+resetForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  await resetCollection();
+  resetModal.close();
+});
+
+importCollection.addEventListener("click", () => {
+  missingInput.value = localStorage.getItem(MISSING_STORAGE_KEY) ?? "";
+  repeatedInput.value = localStorage.getItem(REPEATED_STORAGE_KEY) ?? "";
+  importStatus.textContent = "";
+  importModal.showModal();
+});
+
+closeImport.addEventListener("click", () => importModal.close());
+
+missingInput.addEventListener("input", () => {
+  localStorage.setItem(MISSING_STORAGE_KEY, missingInput.value);
+});
+
+repeatedInput.addEventListener("input", () => {
+  localStorage.setItem(REPEATED_STORAGE_KEY, repeatedInput.value);
+});
+
+importForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  importStatus.textContent = "Importing";
+  localStorage.setItem(MISSING_STORAGE_KEY, missingInput.value);
+  localStorage.setItem(REPEATED_STORAGE_KEY, repeatedInput.value);
+
+  const response = await fetch("/api/collection/seed", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      missing: missingInput.value,
+      repeated: repeatedInput.value,
+    }),
+  });
+
+  if (!response.ok) {
+    importStatus.textContent = "Import failed";
+    return;
+  }
+
+  const result = await response.json();
+  collectionState = result.collection;
+  lastCode = undefined;
+  currentCode = undefined;
+  codeOutput.textContent = "--";
+  renderCollection();
+  await loadHistoryBadges();
+  importStatus.textContent = `${result.summary.ownedCount} owned, ${result.summary.repeatCount} repeated`;
+  window.setTimeout(() => importModal.close(), 500);
 });
 
 if (!navigator.mediaDevices?.getUserMedia) {
@@ -165,4 +385,5 @@ if (!navigator.mediaDevices?.getUserMedia) {
   });
 }
 
-loadHistory();
+loadCollection();
+loadHistoryBadges();
